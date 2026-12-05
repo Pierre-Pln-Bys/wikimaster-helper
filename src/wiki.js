@@ -108,10 +108,10 @@ export async function pageInfo(titles) {
 }
 
 /** Membres d'une catégorie (espace principal) */
-export async function categoryMembers(cat, max = 6000) {
+export async function categoryMembers(cat, max = 6000, ns = '0') {
   const titles = []; let cont = {};
   while (titles.length < max) {
-    const q = new URLSearchParams({ action: 'query', format: 'json', list: 'categorymembers', cmtitle: cat, cmnamespace: '0', cmlimit: '500', ...cont });
+    const q = new URLSearchParams({ action: 'query', format: 'json', list: 'categorymembers', cmtitle: cat, cmnamespace: ns, cmlimit: '500', ...cont });
     const j = await get(`${WIKI}?${q}`);
     titles.push(...(j?.query?.categorymembers || []).map((m) => normTitle(m.title)));
     if (!j?.continue) break;

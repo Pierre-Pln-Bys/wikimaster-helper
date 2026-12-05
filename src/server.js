@@ -6,6 +6,11 @@ import { analyse, verdict, TIERS } from './rarity.js';
 import { dailyViews, pageInfo, normTitle } from './wiki.js';
 import { computeOpportunities, readOpportunities } from './jobs.js';
 import * as portfolio from './portfolio.js';
+import { quiz } from './quiz.js';
+import { months, viewsOf, calibratedTiers, tierChanges, importStatus, ensureMonths, PUBLISHED } from './monthly.js';
+import { scanHour, readExploding } from './hourly.js';
+import { collection, SUGGESTED } from './collections.js';
+import { tierOf as tierOfViews } from './rarity.js';
 
 assertAuthConfigured();
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -27,7 +32,13 @@ async function card(title) {
   const meta = info.get(t) || [...info.values()][0] || null;
   if (!daily.length && !meta) return null;
   const a = analyse(daily);
-  return { title: meta?.title || t.replace(/_/g, ' '), key: t, length: meta?.length ?? null, quality: meta?.quality ?? '', ...a, ...verdict(a), daily };
+  // Mois complet exact (fichier Wikimedia) + rareté avec les seuils calés sur les effectifs publiés
+  const m = months()[0];
+  const exact = m ? { month: m.month, views: viewsOf(t, m.month) } : null;
+  const cal = calibratedTiers();
+  if (exact) exact.tier = tierOfViews(exact.views).id;
+  if (exact && cal) exact.calibratedTier = tierOfViews(exact.views, cal).id;
+  return { title: meta?.title || t.replace(/_/g, ' '), key: t, length: meta?.length ?? null, quality: meta?.quality ?? '', ...a, ...verdict(a), exact, daily };
 }
 
 app.get('/api/card', async (req, reply) => {
@@ -37,15 +48,47 @@ app.get('/api/card', async (req, reply) => {
   return c || reply.code(404).send({ error: 'Article introuvable sur Wikipédia FR' });
 });
 
+app.get('/api/quiz', async (req, reply) => {
+  const title = String(req.query.title || '').trim();
+  if (!title || title.length > 200) return reply.code(400).send({ error: 'titre requis' });
+  try { return await quiz(title); } catch (e) { return reply.code(404).send({ error: e.message }); }
+});
+
+app.get('/api/month', async () => ({ months: months(), published: PUBLISHED, calibrated: calibratedTiers(), changes: tierChanges(), importing: importStatus() }));
+app.get('/api/exploding', async () => readExploding());
+app.get('/api/collections', async () => ({ suggested: SUGGESTED }));
+app.get('/api/collection', async (req, reply) => {
+  const name = String(req.query.name || '').trim();
+  if (!name || name.length > 150) return reply.code(400).send({ error: 'catégorie requise' });
+  try { return await collection(name); } catch (e) { return reply.code(404).send({ error: e.message }); }
+});
+
 app.get('/api/opportunities', async () => readOpportunities() || { pending: true, tiers: TIERS });
 
+const DAY = 86_400_000;
 app.get('/api/portfolio', async () => {
   const items = portfolio.list();
   const enriched = await Promise.all(items.map(async (i) => {
     if (i.status === 'vendue') return i;
-    try { const daily = await dailyViews(i.title); const a = analyse(daily); return { ...i, ...a, ...verdict(a), spark: daily.slice(-30).map((d) => d.views) }; } catch { return i; }
+    try {
+      const daily = await dailyViews(i.title); const a = analyse(daily); const v = verdict(a);
+      // À revérifier : carte possédée depuis 3 semaines, rareté notée à l'obtention, et le trafic la mettrait
+      // aujourd'hui dans un autre palier → si le jeu affiche toujours l'ancienne, la rareté est figée.
+      const age = Date.now() - new Date(i.createdAt).getTime();
+      const needsCheck = i.status === 'possedee' && i.gameRarity && !i.laterRarity && age > 21 * DAY && v.currentTier !== i.gameRarity;
+      return { ...i, ...a, ...v, needsCheck, spark: daily.slice(-30).map((d) => d.views) };
+    } catch { return i; }
   }));
   return enriched;
+});
+
+// Bilan de l'hypothèse « rareté figée à l'obtention »
+app.get('/api/frozen', async () => {
+  const checked = portfolio.list().filter((i) => i.gameRarity && i.laterRarity && i.modelTierAtCheck && i.modelTierAtCheck !== i.gameRarity);
+  const same = checked.filter((i) => i.laterRarity === i.gameRarity).length;
+  const changed = checked.length - same;
+  const verdictTxt = !checked.length ? 'pas encore de vérification' : changed === 0 ? 'figée (toutes les cartes vérifiées ont gardé leur rareté)' : same === 0 ? 'NON figée : la rareté suit le trafic' : 'mitigé : à creuser';
+  return { checked: checked.length, same, changed, verdict: verdictTxt, frozen: checked.length ? changed === 0 : null };
 });
 
 const jsonOnly = async (req, reply) => { if (!String(req.headers['content-type'] || '').startsWith('application/json')) return reply.code(415).send(); };
@@ -66,5 +109,15 @@ const run = async () => {
 const prev = readOpportunities();
 if (!prev || Date.now() - new Date(prev.generatedAt).getTime() > 12 * 3600_000) setTimeout(run, 3_000);
 setInterval(run, 12 * 3600_000).unref();
+
+// Fichiers complets : dernier mois (et le précédent) importés le 2 du mois ; vérification toutes les 6 h
+const JOBS = process.env.DISABLE_JOBS !== '1';
+const monthly = () => (JOBS ? ensureMonths(app.log) : Promise.resolve()).catch((e) => app.log.error(`import mensuel : ${e.message}`));
+setTimeout(monthly, 60_000);
+setInterval(monthly, 6 * 3600_000).unref();
+// Pics horaires : on tente toutes les 15 min (chaque heure n'est lue qu'une fois)
+const hourly = () => (JOBS ? scanHour(app.log) : Promise.resolve()).catch((e) => app.log.warn(`pics horaires : ${e.message}`));
+setTimeout(hourly, 90_000);
+setInterval(hourly, 15 * 60_000).unref();
 
 await app.listen({ port: Number(process.env.PORT || 3090), host: process.env.HOST || '127.0.0.1' });

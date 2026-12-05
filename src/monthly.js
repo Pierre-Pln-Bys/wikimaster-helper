@@ -1,0 +1,143 @@
+// Rareté exacte de toutes les cartes : fichiers mensuels complets de Wikimedia (« pageview complete »).
+// Un fichier par mois (~4 Go compressés, tous les wikis, trié par wiki puis par titre) : on le lit en flux,
+// on ne garde que fr.wikipedia et on s'arrête dès qu'on a dépassé ce bloc. Résultat dans data/views.db.
+// Source : https://dumps.wikimedia.org/other/pageview_complete/readme.html
+import { spawn } from 'node:child_process';
+import readline from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
+import { dataPath, isArticle } from './wiki.js';
+import { TIERS, tierOf } from './rarity.js';
+
+const UA = `wikimaster-helper/0.1 (${process.env.WIKI_CONTACT || 'outil personnel auto-heberge'})`;
+// Nombre de cartes par rareté publié (relevé tiers du 15 oct. 2026) : sert à caler les seuils
+export const PUBLISHED = { C: 1996056, PC: 522469, R: 180589, SR: 66591, UR: 11939, L: 1672 };
+
+const db = new DatabaseSync(dataPath('views.db'));
+db.exec(`
+  CREATE TABLE IF NOT EXISTS monthly (month TEXT NOT NULL, title TEXT NOT NULL, views INTEGER NOT NULL, PRIMARY KEY (month, title)) WITHOUT ROWID;
+  CREATE INDEX IF NOT EXISTS monthly_views ON monthly (month, views DESC);
+  CREATE TABLE IF NOT EXISTS meta (month TEXT PRIMARY KEY, stats TEXT NOT NULL);
+`);
+
+export const months = () => db.prepare('SELECT month, stats FROM meta ORDER BY month DESC').all().map((r) => ({ month: r.month, ...JSON.parse(r.stats) }));
+export function viewsOf(title, month) {
+  const m = month || months()[0]?.month;
+  if (!m) return null;
+  return db.prepare('SELECT views FROM monthly WHERE month = ? AND title = ?').get(m, title)?.views ?? 0;
+}
+/** Seuils calés sur les effectifs publiés (si un mois est importé), sinon les seuils de la presse. */
+export function calibratedTiers() {
+  const last = months()[0];
+  return last?.calibrated ? TIERS.map((t) => ({ ...t, min: last.calibrated[t.id] ?? t.min })) : null;
+}
+
+let running = null;
+export const importStatus = () => running;
+
+export async function importMonth(month, log = console) {
+  if (running) throw new Error('import déjà en cours');
+  const [y, m] = month.split('-');
+  const url = `https://dumps.wikimedia.org/other/pageview_complete/monthly/${y}/${month}/pageviews-${y}${m}-user.bz2`;
+  running = { month, startedAt: Date.now(), lines: 0, articles: 0 };
+  const ctrl = new AbortController();
+  const res = await fetch(url, { headers: { 'User-Agent': UA }, signal: ctrl.signal });
+  if (!res.ok) { running = null; throw new Error(`HTTP ${res.status} ${url}`); }
+
+  // Décompresseur : lbzip2 (multi-cœurs) s'il est installé, sinon bzip2 (variable DECOMPRESSOR ; pas BZIP2, que bzip2 lit comme ses options)
+  const dec = spawn(process.env.DECOMPRESSOR || 'lbzip2', ['-dc'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let decErr = '';
+  dec.stderr.on('data', (d) => { decErr += d; });
+  // Quand on arrête la lecture (fin du bloc fr.wikipedia), l'écriture vers le décompresseur échoue : normal
+  dec.stdin.on('error', () => {});
+  dec.on('error', (e) => { decErr += e.message; });
+  const pump = (async () => {
+    try {
+      for await (const chunk of res.body) {
+        if (dec.stdin.destroyed) break;
+        if (!dec.stdin.write(chunk)) {
+          await new Promise((r) => {
+            const done = () => { dec.stdin.off('drain', done); dec.stdin.off('close', done); r(); };
+            dec.stdin.on('drain', done); dec.stdin.on('close', done);
+          });
+        }
+      }
+      dec.stdin.end();
+    } catch { dec.stdin.destroy(); }
+  })();
+
+  db.exec('BEGIN');
+  db.prepare('DELETE FROM monthly WHERE month = ?').run(month);
+  const ins = db.prepare('INSERT INTO monthly (month, title, views) VALUES (?, ?, ?)');
+  let cur = null; let sum = 0; let inBlock = false; let batch = 0;
+  const flush = () => {
+    if (cur && sum > 0 && isArticle(cur)) { ins.run(month, cur, sum); running.articles++; if (++batch >= 50_000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; } }
+  };
+  const rl = readline.createInterface({ input: dec.stdout, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      running.lines++;
+      if (!line.startsWith('fr.wikipedia ')) {
+        if (inBlock) break; // on a dépassé le bloc fr.wikipedia : inutile de lire la suite
+        continue;
+      }
+      inBlock = true;
+      // format : wiki titre page_id accès total_mensuel détail_quotidien
+      const p = line.split(' ');
+      if (p[2] === 'null') continue;
+      const title = p[1]; const views = Number(p[4]) || 0;
+      if (title !== cur) { flush(); cur = title; sum = 0; }
+      sum += views;
+    }
+    flush();
+    if (!inBlock) throw new Error(`aucune ligne fr.wikipedia lue ${decErr ? `(décompression : ${decErr.slice(0, 200)})` : ''}`);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    running = null;
+    throw e;
+  } finally {
+    rl.close(); ctrl.abort(); dec.kill(); await pump.catch(() => {});
+  }
+
+  // Statistiques + calage des seuils : on prend les vues du n-ième article pour retrouver les effectifs publiés
+  const rows = db.prepare('SELECT views FROM monthly WHERE month = ? ORDER BY views DESC').all(month).map((r) => r.views);
+  const counts = Object.fromEntries(TIERS.map((t) => [t.id, 0]));
+  for (const v of rows) counts[tierOf(v).id]++;
+  const at = (n) => rows[Math.min(rows.length - 1, n - 1)] ?? 0;
+  const P = PUBLISHED;
+  const calibrated = { C: 0, L: at(P.L), UR: at(P.L + P.UR), SR: at(P.L + P.UR + P.SR), R: at(P.L + P.UR + P.SR + P.R), PC: at(P.L + P.UR + P.SR + P.R + P.PC) };
+  const stats = { articles: rows.length, counts, calibrated, seconds: Math.round((Date.now() - running.startedAt) / 1000), importedAt: new Date().toISOString() };
+  db.prepare('INSERT OR REPLACE INTO meta (month, stats) VALUES (?, ?)').run(month, JSON.stringify(stats));
+  // On garde 3 mois
+  for (const { month: old } of months().slice(3)) { db.prepare('DELETE FROM monthly WHERE month = ?').run(old); db.prepare('DELETE FROM meta WHERE month = ?').run(old); }
+  log.info?.(`import ${month} : ${rows.length} articles en ${stats.seconds} s`);
+  running = null;
+  return stats;
+}
+
+/** Cartes qui changent de palier entre les deux derniers mois importés (les plus consultées d'abord). */
+export function tierChanges(limit = 80) {
+  const [a, b] = months();
+  if (!a || !b) return null;
+  const rows = db.prepare(`SELECT n.title, n.views AS now, COALESCE(o.views, 0) AS before FROM monthly n
+    LEFT JOIN monthly o ON o.month = ? AND o.title = n.title WHERE n.month = ? AND n.views >= 5000 ORDER BY n.views DESC LIMIT 20000`).all(b.month, a.month);
+  const up = []; const down = [];
+  for (const r of rows) {
+    const t1 = tierOf(r.before).id; const t2 = tierOf(r.now).id;
+    if (t1 === t2) continue;
+    (TIERS.findIndex((t) => t.id === t2) > TIERS.findIndex((t) => t.id === t1) ? up : down).push({ title: r.title, before: r.before, now: r.now, from: t1, to: t2 });
+  }
+  const lost = db.prepare(`SELECT o.title, o.views AS before, COALESCE(n.views, 0) AS now FROM monthly o
+    LEFT JOIN monthly n ON n.month = ? AND n.title = o.title WHERE o.month = ? AND o.views >= 20000 AND COALESCE(n.views, 0) < 20000 ORDER BY o.views DESC LIMIT ?`).all(a.month, b.month, limit)
+    .map((r) => ({ ...r, from: 'L', to: tierOf(r.now).id }));
+  return { month: a.month, previous: b.month, up: up.slice(0, limit), down: [...lost, ...down].slice(0, limit) };
+}
+
+/** À lancer régulièrement : importe le dernier mois complet s'il manque (et le précédent pour comparer). */
+export async function ensureMonths(log = console) {
+  const now = new Date();
+  if (now.getUTCDate() < 2) return;
+  const want = [1, 2].map((k) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1)); return d.toISOString().slice(0, 7); });
+  const have = new Set(months().map((m) => m.month));
+  for (const m of want) if (!have.has(m)) await importMonth(m, log);
+}

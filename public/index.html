@@ -28,13 +28,18 @@
 
   <div class="seg tabs" role="tablist">
     <button type="button" role="tab" data-tab="opps" aria-selected="true">Opportunités</button>
+    <button type="button" role="tab" data-tab="live" aria-selected="false">Pics en direct</button>
+    <button type="button" role="tab" data-tab="coll" aria-selected="false">Collections</button>
     <button type="button" role="tab" data-tab="mine" aria-selected="false">Mon suivi</button>
     <button type="button" role="tab" data-tab="strat" aria-selected="false">Stratégie</button>
   </div>
 
   <section id="tab-opps"></section>
+  <section id="tab-live" hidden></section>
+  <section id="tab-coll" hidden></section>
   <section id="tab-mine" hidden></section>
   <section id="tab-strat" hidden>
+    <div id="calib"></div>
     <div class="card prose">
       <h2>Comment le jeu fixe la valeur d'une carte</h2>
       <ul>

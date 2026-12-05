@@ -32,3 +32,13 @@ table.t a { color: var(--text); text-decoration: none; font-weight: 600; } table
 @media (max-width: 760px) { .mine-form { grid-template-columns: 1fr 1fr; } .hide-sm { display: none; } }
 .pl.pos { color: #24a356; } .pl.neg { color: var(--high); }
 .mini-btn { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }
+.mini-btn.check { border-color: var(--mid); color: var(--mid); }
+.quiz { margin-top: 4px; }
+.quiz-q { font-size: 15px; line-height: 1.5; }
+.quiz-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.quiz-opts button { text-align: left; min-height: 40px; }
+.quiz-opts .ok { border-color: #24a356; background: color-mix(in srgb, #24a356 18%, transparent); }
+.quiz-opts .ko { border-color: var(--high); background: color-mix(in srgb, var(--high) 18%, transparent); }
+.quiz-score { font-size: 18px; font-weight: 650; }
+.chip { cursor: pointer; font: inherit; font-size: 13px; color: var(--text); }
+.chip:hover { border-color: var(--muted); }

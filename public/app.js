@@ -42,10 +42,51 @@ function renderCard(c) {
     kpi('Tendance 7 j', `×${c.trend}`), kpi('Longueur (attaque)', c.length ? `${nf(c.length)} o` : '—'),
     kpi('Label (défense)', c.quality || 'aucun'),
   );
+  const ex = el('p', 'note');
+  if (c.exact) {
+    ex.append(`Mois complet ${c.exact.month} (fichier Wikimedia) : ${nf(c.exact.views)} vues → `, tier(c.exact.tier));
+    if (c.exact.calibratedTier && c.exact.calibratedTier !== c.exact.tier) ex.append(' · avec seuils calés : ', tier(c.exact.calibratedTier));
+  }
   const add = el('button', 'ghost', '+ Ajouter à mon suivi'); add.type = 'button';
   add.addEventListener('click', async () => { await api('/api/portfolio', { method: 'POST', body: JSON.stringify({ title: c.key, status: 'suivi' }) }); add.textContent = 'Ajoutée ✓'; loadMine(); });
-  box.append(h, v, k, spark(c.daily.map((d) => d.views), 600, 60), add);
+  const train = el('button', 'ghost', 'S’entraîner au quiz de cette carte'); train.type = 'button';
+  const qbox = el('div', 'quiz');
+  train.addEventListener('click', () => startQuiz(c.key, qbox));
+  const actions = el('div', 'kd-foot'); actions.style.justifyContent = 'flex-start'; actions.append(add, train);
+  box.append(h, v, k, ...(c.exact ? [ex] : []), spark(c.daily.map((d) => d.views), 600, 60), actions, qbox);
   return box;
+}
+
+// ------------------------------------------------------------------ quiz (révision, hors jeu)
+async function startQuiz(title, box) {
+  box.replaceChildren(el('p', 'note', 'Préparation des questions…'));
+  let q;
+  try { q = await api(`/api/quiz?title=${encodeURIComponent(title)}`); } catch (e) { box.replaceChildren(el('p', 'note warn', e.message)); return; }
+  if (!q.questions.length) { box.replaceChildren(el('p', 'note', 'Article trop court pour un quiz.')); return; }
+  let i = 0; let score = 0;
+  const show = () => {
+    if (i >= q.questions.length) {
+      const again = el('button', 'ghost', 'Nouvelles questions'); again.type = 'button'; again.addEventListener('click', () => startQuiz(title, box));
+      box.replaceChildren(el('p', 'quiz-score', `Score : ${score} / ${q.questions.length}`), again); return;
+    }
+    const x = q.questions[i];
+    const opts = el('div', 'quiz-opts');
+    const fb = el('p', 'meta');
+    for (const ch of x.choices) {
+      const b = el('button', 'ghost', ch); b.type = 'button';
+      b.addEventListener('click', () => {
+        for (const o of opts.children) { o.disabled = true; if (o.textContent === x.answer) o.classList.add('ok'); }
+        if (ch === x.answer) score++; else b.classList.add('ko');
+        fb.textContent = x.context;
+        const next = el('button', 'primary', i + 1 < q.questions.length ? 'Suivante' : 'Résultat'); next.type = 'button';
+        next.addEventListener('click', () => { i++; show(); });
+        box.append(next); next.focus();
+      });
+      opts.append(b);
+    }
+    box.replaceChildren(el('p', 'kd-label', `Question ${i + 1} / ${q.questions.length}`), el('p', 'quiz-q', x.question), opts, fb);
+  };
+  show();
 }
 
 $('search').addEventListener('submit', async (e) => {
@@ -112,7 +153,7 @@ async function loadMine() {
   const form = el('form', 'card mine-form');
   const title = input('title', 'Carte (article)'); title.required = true;
   form.append(title, select('status', Object.entries(STATUS), 'possedee'),
-    select('gameRarity', [['', 'Rareté en jeu ?'], ['C', 'C'], ['PC', 'PC'], ['R', 'R'], ['SR', 'SR'], ['UR', 'UR'], ['L', 'L']], ''),
+    select('gameRarity', [['', 'Rareté à l’obtention ?'], ['C', 'C'], ['PC', 'PC'], ['R', 'R'], ['SR', 'SR'], ['UR', 'UR'], ['L', 'L']], ''),
     input('buyPrice', 'Prix d’achat', 'number'), input('sellPrice', 'Prix de vente', 'number'));
   const ok = el('button', 'primary', 'Ajouter'); ok.type = 'submit'; form.append(ok);
   form.addEventListener('submit', async (e) => {
@@ -126,15 +167,34 @@ async function loadMine() {
   const pnl = sold.reduce((s, i) => s + i.sellPrice - i.buyPrice, 0);
   const rated = items.filter((i) => i.gameRarity && i.currentTier);
   const agree = rated.filter((i) => i.gameRarity === i.currentTier).length;
+  const frozen = await api('/api/frozen').catch(() => null);
   const summary = el('p', 'note');
   summary.textContent = `${items.filter((i) => i.status === 'possedee').length} possédée(s) · bénéfice réalisé : ${pnl >= 0 ? '+' : ''}${nf(pnl)} WikiBidous sur ${sold.length} vente(s)`
-    + (rated.length ? ` · modèle de rareté d’accord avec le jeu sur ${agree}/${rated.length} carte(s)` : ' · indique la rareté vue en jeu pour vérifier le modèle');
+    + (rated.length ? ` · modèle de rareté d’accord avec le jeu sur ${agree}/${rated.length} carte(s)` : ' · indique la rareté vue en jeu pour vérifier le modèle')
+    + (frozen ? ` · rareté à l’obtention : ${frozen.verdict}${frozen.checked ? ` (${frozen.same}/${frozen.checked})` : ''}` : '');
 
   const rows = [...items].sort((a, b) => ({ possedee: 0, suivi: 1, vendue: 2 }[a.status] - { possedee: 0, suivi: 1, vendue: 2 }[b.status]));
   const t = table(rows, [
     { label: 'Carte', render: titleCell },
     { label: 'Statut', render: (r) => STATUS[r.status] },
-    { label: 'Jeu / modèle', render: (r) => { const s = el('span'); if (r.gameRarity) s.append(tier(r.gameRarity), ' / '); if (r.currentTier) s.append(tier(r.currentTier)); return s; } },
+    { label: 'Obtention / revue / modèle', render: (r) => {
+      const s = el('span');
+      if (r.gameRarity) s.append(tier(r.gameRarity));
+      if (r.laterRarity) s.append(' → ', tier(r.laterRarity));
+      if (r.currentTier) s.append(el('span', 'meta', ' · '), tier(r.currentTier));
+      if (r.needsCheck) {
+        const b = el('button', 'mini-btn check', 'Revérifier en jeu'); b.type = 'button';
+        b.title = 'Le trafic de cet article a changé de palier depuis que tu as la carte. Quelle rareté le jeu affiche-t-il maintenant ?';
+        b.addEventListener('click', async () => {
+          const v = (prompt(`Rareté affichée AUJOURD’HUI dans le jeu pour « ${r.title.replace(/_/g, ' ')} » (C, PC, R, SR, UR, L) ?`, r.gameRarity) || '').trim().toUpperCase();
+          if (!['C', 'PC', 'R', 'SR', 'UR', 'L'].includes(v)) return;
+          await api('/api/portfolio', { method: 'POST', body: JSON.stringify({ ...r, laterRarity: v }) });
+          loadMine();
+        });
+        s.append(' ', b);
+      }
+      return s;
+    } },
     { label: 'Conseil', render: (r) => (r.action ? action(r.action) : '—') },
     { label: 'Achat', cls: 'n', render: (r) => nf(r.buyPrice) },
     { label: 'Vente', cls: 'n', render: (r) => nf(r.sellPrice) },
@@ -158,8 +218,72 @@ async function loadMine() {
 for (const b of document.querySelectorAll('[data-tab]')) {
   b.addEventListener('click', () => {
     for (const x of document.querySelectorAll('[data-tab]')) x.setAttribute('aria-selected', String(x === b));
-    for (const id of ['opps', 'mine', 'strat']) $(`tab-${id}`).hidden = id !== b.dataset.tab;
+    for (const id of ['opps', 'live', 'coll', 'mine', 'strat']) $(`tab-${id}`).hidden = id !== b.dataset.tab;
+    if (b.dataset.tab === 'live') loadLive();
+    if (b.dataset.tab === 'coll') loadCollections();
+    if (b.dataset.tab === 'strat') loadCalib();
   });
 }
+// ------------------------------------------------------------------ pics en direct
+async function loadLive() {
+  const box = $('tab-live');
+  try {
+    const x = await api('/api/exploding');
+    const why = 'Articles dont les vues de l’heure dépassent 15× la normale (fichiers horaires de Wikimedia, ~2 h de décalage). '
+      + 'Si la rareté est figée à l’obtention, c’est pendant ces pics qu’on tire des exemplaires plus rares que d’habitude.';
+    box.replaceChildren(block(`Pics des dernières 48 h (${x.hours?.length || 0} h analysées)`, why, x.items || [], [
+      { label: 'Carte', render: titleCell }, { label: 'Heure', render: (r) => `${r.lastSeen.slice(8, 10)}/${r.lastSeen.slice(5, 7)} ${r.lastSeen.slice(11)}h UTC` },
+      { label: 'Vues/h', cls: 'n', render: (r) => nf(r.hourViews) }, { label: '× normale', cls: 'n', render: (r) => `×${nf(r.ratio)}` },
+      { label: 'Mois dernier', render: (r) => tier(r.tierLastMonth) }, { label: 'Au rythme du pic', render: (r) => tier(r.tierAtPeak) }]));
+  } catch (e) { box.replaceChildren(el('p', 'note warn', e.message)); }
+}
+
+// ------------------------------------------------------------------ collections
+async function loadCollections(name) {
+  const box = $('tab-coll');
+  const form = el('form', 'search');
+  const input = el('input'); input.type = 'search'; input.placeholder = 'Catégorie Wikipédia, ex. Planète du Système solaire'; input.value = name || '';
+  const go = el('button', 'primary', 'Voir la série'); go.type = 'submit';
+  form.append(input, go);
+  form.addEventListener('submit', (e) => { e.preventDefault(); if (input.value.trim()) loadCollections(input.value.trim()); });
+  const sugg = el('div', 'context');
+  try { for (const s of (await api('/api/collections')).suggested) { const c = el('button', 'chip', s); c.type = 'button'; c.addEventListener('click', () => loadCollections(s)); sugg.append(c); } } catch { /* facultatif */ }
+  box.replaceChildren(form, sugg);
+  if (!name) return;
+  box.append(el('p', 'note', 'Chargement…'));
+  try {
+    const c = await api(`/api/collection?name=${encodeURIComponent(name)}`);
+    box.lastChild.remove();
+    const counts = Object.entries(c.counts).map(([t, n]) => `${n} ${t}`).join(' · ');
+    box.append(block(`${c.category.replace('Catégorie:', '')} — ${c.owned}/${c.size} possédée(s)`,
+      c.exact ? `Rareté d’après le dernier mois complet : ${counts}.` : 'Rareté exacte disponible après l’import du fichier mensuel (le 2 de chaque mois).', c.cards, [
+        { label: 'Carte', render: titleCell }, { label: 'Rareté', render: (r) => (r.tier ? tier(r.tier) : '—') },
+        { label: 'Vues / mois', cls: 'n', render: (r) => nf(r.views) }, { label: 'Possédée', render: (r) => (r.owned ? '✓' : '') }]));
+  } catch (e) { box.lastChild.remove(); box.append(el('p', 'note warn', e.message)); }
+}
+
+// ------------------------------------------------------------------ calibrage (stratégie)
+async function loadCalib() {
+  const box = $('calib');
+  try {
+    const m = await api('/api/month');
+    if (m.importing) { box.replaceChildren(el('p', 'note', `Import du mois ${m.importing.month} en cours : ${nf(m.importing.articles)} articles lus…`)); return; }
+    const last = m.months[0];
+    if (!last) { box.replaceChildren(el('p', 'note', 'Fichier mensuel pas encore importé (automatique, ~30 min la première fois).')); return; }
+    const rows = ['L', 'UR', 'SR', 'R', 'PC', 'C'].map((t) => ({ t, model: last.counts[t], pub: m.published[t], cal: last.calibrated?.[t] }));
+    const changes = m.changes;
+    box.replaceChildren(
+      block(`Calage des seuils sur ${last.month} (${nf(last.articles)} articles)`, 'Effectifs par rareté avec les seuils de la presse, comparés aux effectifs publiés ; « seuil calé » = vues mensuelles qui reproduiraient exactement les effectifs publiés.', rows, [
+        { label: 'Rareté', render: (r) => tier(r.t) }, { label: 'Modèle', cls: 'n', render: (r) => nf(r.model) },
+        { label: 'Publié', cls: 'n', render: (r) => nf(r.pub) }, { label: 'Seuil calé (vues/mois)', cls: 'n', render: (r) => (r.t === 'C' ? '0' : `≥ ${nf(r.cal)}`) }]),
+      ...(changes ? [
+        block(`Nouvelles raretés ${changes.month} vs ${changes.previous}`, 'Cartes qui montent de palier d’un mois sur l’autre (les plus consultées).', changes.up, [
+          { label: 'Carte', render: titleCell }, { label: 'Palier', render: (r) => { const sp = el('span'); sp.append(tier(r.from), ' → ', tier(r.to)); return sp; } },
+          { label: 'Avant', cls: 'n', render: (r) => nf(r.before) }, { label: 'Après', cls: 'n', render: (r) => nf(r.now) }]),
+      ] : []),
+    );
+  } catch (e) { box.replaceChildren(el('p', 'note warn', e.message)); }
+}
+
 loadOpps();
 loadMine();

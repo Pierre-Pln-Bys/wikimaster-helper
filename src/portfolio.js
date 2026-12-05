@@ -17,8 +17,14 @@ export function upsert(body) {
   if (!title) throw new Error('titre requis');
   const status = STATUSES.includes(body.status) ? body.status : 'suivi';
   const gameRarity = RARITIES.includes(body.gameRarity) ? body.gameRarity : '';
+  const later = RARITIES.includes(body.laterRarity) ? body.laterRarity : '';
+  const prev = body.id && items.find((i) => i.id === body.id);
   const fields = {
     title, status, gameRarity,
+    // Rareté revue dans le jeu plus tard : sert à vérifier si la rareté d'une carte possédée est figée
+    laterRarity: later,
+    laterCheckedAt: later ? (prev?.laterRarity === later ? prev.laterCheckedAt : new Date().toISOString()) : null,
+    modelTierAtCheck: later ? (prev?.laterRarity === later ? prev.modelTierAtCheck : (body.currentTier || null)) : null,
     buyPrice: num(body.buyPrice), sellPrice: num(body.sellPrice),
     note: String(body.note || '').slice(0, 300),
     updatedAt: new Date().toISOString(),
