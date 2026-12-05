@@ -2,6 +2,7 @@
 // Un fichier par mois (~4 Go compressés, tous les wikis, trié par wiki puis par titre) : on le lit en flux,
 // on ne garde que fr.wikipedia et on s'arrête dès qu'on a dépassé ce bloc. Résultat dans data/views.db.
 // Source : https://dumps.wikimedia.org/other/pageview_complete/readme.html
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
@@ -141,17 +142,66 @@ export function tierChanges(limit = 80) {
   return { month: a.month, previous: b.month, up: up.slice(0, limit), down: [...lost, ...down].slice(0, limit) };
 }
 
-/** À lancer régulièrement : importe le dernier mois complet s'il manque (et le précédent pour comparer). */
+// ------------------------------------------------------------------ rotation (2 mois gardés)
+// Le 2 de chaque mois : maintenance → suppression du mois le plus ancien → import du nouveau mois
+// → indexation → test → rétablissement. Pendant ce temps, le site affiche une page de maintenance
+// (data/maintenance.json, lu aussi par la carte du panel).
+export const KEEP = 2;
+const maintFile = dataPath('maintenance.json');
+export const maintenanceState = () => { try { return JSON.parse(fs.readFileSync(maintFile, 'utf8')); } catch { return { active: false }; } };
+function setMaint(m) { fs.writeFileSync(maintFile, JSON.stringify(m)); }
+
+/** Contrôle d'un mois importé : sinon on ne le garde pas. */
+export function checkMonth(month) {
+  const st = months().find((m) => m.month === month);
+  if (!st) return 'statistiques absentes';
+  if (st.articles < 1_000_000) return `trop peu d'articles (${st.articles})`;
+  if (st.counts.L < 300 || st.counts.L > 10_000) return `nombre de Légendaires anormal (${st.counts.L})`;
+  if (!st.calibrated?.L) return 'seuils calés absents';
+  return null;
+}
+
+export function wantedMonths(now = new Date()) {
+  return Array.from({ length: KEEP }, (_, i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1 - i, 1)).toISOString().slice(0, 7));
+}
+
+/** À lancer régulièrement : ne fait quelque chose que s'il manque un mois ou s'il y en a un de trop. */
 export async function ensureMonths(log = console) {
   const now = new Date();
-  if (now.getUTCDate() < 2) return;
-  const want = [1, 2].map((k) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1)); return d.toISOString().slice(0, 7); });
-  const have = new Set(months().map((m) => m.month));
-  for (const m of want) {
-    if (have.has(m)) continue;
-    // Données déjà là mais statistiques manquantes (import interrompu à la fin) : on finalise sans retélécharger
-    const rows = db.prepare('SELECT count(*) AS n FROM monthly WHERE month = ?').get(m).n;
-    if (rows > 1_000_000) { finalize(m); log.info?.(`mois ${m} finalisé (${rows} lignes déjà importées)`); continue; }
-    await importMonth(m, log);
+  if (now.getUTCDate() < 2) return; // le fichier du mois précédent n'est publié que le 1er
+  const want = wantedMonths(now);
+  const have = months().map((m) => m.month);
+  const stale = have.filter((m) => !want.includes(m));
+  const missing = want.filter((m) => !have.includes(m)).sort();
+  if (!stale.length && !missing.length) return;
+  const steps = [];
+  const step = (label) => { steps.push({ label, at: new Date().toISOString() }); setMaint({ active: true, startedAt: steps[0].at, step: label, steps }); log.info?.(`[rotation] ${label}`); };
+  let result = 'ok';
+  try {
+    step('Mise en maintenance');
+    for (const m of stale) {
+      step(`Suppression de ${m}`);
+      db.prepare('DELETE FROM monthly WHERE month = ?').run(m);
+      db.prepare('DELETE FROM meta WHERE month = ?').run(m);
+    }
+    for (const m of missing) {
+      const rows = db.prepare('SELECT count(*) AS n FROM monthly WHERE month = ?').get(m).n;
+      if (rows > 1_000_000) { step(`Finalisation de ${m} (déjà importé)`); finalize(m); } else { step(`Import de ${m}`); await importMonth(m, log); }
+      step(`Indexation de ${m}`);
+      db.exec('PRAGMA optimize');
+      step(`Test de ${m}`);
+      const bad = checkMonth(m);
+      if (bad) {
+        db.prepare('DELETE FROM monthly WHERE month = ?').run(m);
+        db.prepare('DELETE FROM meta WHERE month = ?').run(m);
+        throw new Error(`${m} rejeté : ${bad}`);
+      }
+    }
+  } catch (e) {
+    result = e.message;
+    throw e;
+  } finally {
+    steps.push({ label: result === 'ok' ? 'Rétablissement des services' : `Échec : ${result} (nouvel essai dans 6 h)`, at: new Date().toISOString() });
+    setMaint({ active: false, finishedAt: new Date().toISOString(), result, steps });
   }
 }

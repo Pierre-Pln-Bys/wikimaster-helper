@@ -7,7 +7,7 @@ import { dailyViews, pageInfo, normTitle } from './wiki.js';
 import { computeOpportunities, readOpportunities } from './jobs.js';
 import * as portfolio from './portfolio.js';
 import { quiz } from './quiz.js';
-import { months, viewsOf, calibratedTiers, tierChanges, importStatus, ensureMonths, PUBLISHED } from './monthly.js';
+import { months, viewsOf, calibratedTiers, tierChanges, importStatus, ensureMonths, maintenanceState, PUBLISHED } from './monthly.js';
 import { scanHour, readExploding } from './hourly.js';
 import { collection, SUGGESTED } from './collections.js';
 import { tierOf as tierOfViews } from './rarity.js';
@@ -25,6 +25,23 @@ app.addHook('onSend', async (req, reply, payload) => {
 });
 
 app.get('/healthz', async () => ({ ok: true }));
+
+// Maintenance (rotation mensuelle des données) : tout le site renvoie une page d'attente
+const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+app.addHook('onRequest', async (req, reply) => {
+  const m = maintenanceState();
+  if (!m.active || req.url === '/healthz' || /^\/(base|app)\.css/.test(req.url)) return;
+  const imp = importStatus();
+  if (req.url.startsWith('/api/')) return reply.code(503).header('Retry-After', '300').send({ maintenance: true, step: m.step, import: imp });
+  const progress = imp ? ` · ${(imp.lines / 1e6).toFixed(0)} M lignes lues, ${(imp.articles / 1e6).toFixed(2)} M articles` : '';
+  const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="30"><title>Maintenance · WikiMaster</title><link rel="stylesheet" href="/base.css"><link rel="stylesheet" href="/app.css"></head>
+<body><main class="maint"><h1>🛠️ Maintenance en cours</h1>
+<p>Mise à jour mensuelle des vues Wikipédia (2 mois gardés). Le site revient tout seul à la fin.</p>
+<ol>${m.steps.map((s) => `<li>${esc(s.label)} <small>${esc(new Date(s.at).toLocaleTimeString('fr-FR', { timeZone: 'Europe/Paris' }))}</small></li>`).join('')}</ol>
+<p><small>Étape en cours : ${esc(m.step)}${esc(progress)} · page rechargée toutes les 30 s</small></p></main></body></html>`;
+  return reply.code(503).header('Retry-After', '300').type('text/html; charset=utf-8').send(html);
+});
 
 async function card(title) {
   const t = normTitle(title);
