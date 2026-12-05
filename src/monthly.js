@@ -44,7 +44,8 @@ export async function importMonth(month, log = console) {
   if (!res.ok) { running = null; throw new Error(`HTTP ${res.status} ${url}`); }
 
   // Décompresseur : lbzip2 (multi-cœurs) s'il est installé, sinon bzip2 (variable DECOMPRESSOR ; pas BZIP2, que bzip2 lit comme ses options)
-  const dec = spawn(process.env.DECOMPRESSOR || 'lbzip2', ['-dc'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  // Priorité minimale (nice 19) : la décompression ne passe qu'après les autres services de la Pi
+  const dec = spawn('nice', ['-n', '19', process.env.DECOMPRESSOR || 'lbzip2', '-dc'], { stdio: ['pipe', 'pipe', 'pipe'] });
   let decErr = '';
   dec.stderr.on('data', (d) => { decErr += d; });
   // Quand on arrête la lecture (fin du bloc fr.wikipedia), l'écriture vers le décompresseur échoue : normal
