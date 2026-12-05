@@ -150,6 +150,20 @@ export const KEEP = 2;
 const maintFile = dataPath('maintenance.json');
 export const maintenanceState = () => { try { return JSON.parse(fs.readFileSync(maintFile, 'utf8')); } catch { return { active: false }; } };
 function setMaint(m) { fs.writeFileSync(maintFile, JSON.stringify(m)); }
+// Au démarrage : une maintenance restée « active » veut dire que le conteneur a été coupé en plein import
+{
+  const m = maintenanceState();
+  if (m.active) setMaint({ ...m, active: false, finishedAt: new Date().toISOString(), result: `interrompu pendant « ${m.step} » (redémarrage)` });
+}
+let rotating = false;
+
+/** Relance demandée depuis le panel : l'agent hôte dépose data/import-request.json. */
+export function takeImportRequest() {
+  const f = dataPath('import-request.json');
+  if (!fs.existsSync(f)) return false;
+  fs.rmSync(f, { force: true });
+  return true;
+}
 
 /** Contrôle d'un mois importé : sinon on ne le garde pas. */
 export function checkMonth(month) {
@@ -166,14 +180,19 @@ export function wantedMonths(now = new Date()) {
 }
 
 /** À lancer régulièrement : ne fait quelque chose que s'il manque un mois ou s'il y en a un de trop. */
-export async function ensureMonths(log = console) {
+export async function ensureMonths(log = console, { manual = false } = {}) {
+  if (rotating) return;
   const now = new Date();
   if (now.getUTCDate() < 2) return; // le fichier du mois précédent n'est publié que le 1er
   const want = wantedMonths(now);
   const have = months().map((m) => m.month);
   const stale = have.filter((m) => !want.includes(m));
   const missing = want.filter((m) => !have.includes(m)).sort();
-  if (!stale.length && !missing.length) return;
+  if (!stale.length && !missing.length) {
+    if (manual) setMaint({ active: false, finishedAt: new Date().toISOString(), result: 'ok', steps: [{ label: `Rien à importer : ${want.join(' et ')} déjà à jour`, at: new Date().toISOString() }] });
+    return;
+  }
+  rotating = true;
   const steps = [];
   const step = (label) => { steps.push({ label, at: new Date().toISOString() }); setMaint({ active: true, startedAt: steps[0].at, step: label, steps }); log.info?.(`[rotation] ${label}`); };
   let result = 'ok';
@@ -203,5 +222,6 @@ export async function ensureMonths(log = console) {
   } finally {
     steps.push({ label: result === 'ok' ? 'Rétablissement des services' : `Échec : ${result} (nouvel essai dans 6 h)`, at: new Date().toISOString() });
     setMaint({ active: false, finishedAt: new Date().toISOString(), result, steps });
+    rotating = false;
   }
 }

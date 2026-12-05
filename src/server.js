@@ -7,7 +7,7 @@ import { dailyViews, pageInfo, normTitle } from './wiki.js';
 import { computeOpportunities, readOpportunities } from './jobs.js';
 import * as portfolio from './portfolio.js';
 import { quiz } from './quiz.js';
-import { months, viewsOf, calibratedTiers, tierChanges, importStatus, ensureMonths, maintenanceState, PUBLISHED } from './monthly.js';
+import { months, viewsOf, calibratedTiers, tierChanges, importStatus, ensureMonths, maintenanceState, takeImportRequest, PUBLISHED } from './monthly.js';
 import { scanHour, readExploding } from './hourly.js';
 import { collection, SUGGESTED } from './collections.js';
 import { tierOf as tierOfViews } from './rarity.js';
@@ -131,6 +131,12 @@ setInterval(run, 12 * 3600_000).unref();
 const JOBS = process.env.DISABLE_JOBS !== '1';
 const monthly = () => (JOBS ? ensureMonths(app.log) : Promise.resolve()).catch((e) => app.log.error(`import mensuel : ${e.message}`));
 setTimeout(monthly, 60_000);
+// Relance manuelle depuis le panel (bouton « Relancer l'import »)
+setInterval(() => {
+  if (!JOBS || !takeImportRequest()) return;
+  app.log.info('relance manuelle de l’import mensuel');
+  ensureMonths(app.log, { manual: true }).catch((e) => app.log.error(`import mensuel : ${e.message}`));
+}, 15_000).unref();
 setInterval(monthly, 6 * 3600_000).unref();
 // Pics horaires : on tente toutes les 15 min (chaque heure n'est lue qu'une fois)
 const hourly = () => (JOBS ? scanHour(app.log) : Promise.resolve()).catch((e) => app.log.warn(`pics horaires : ${e.message}`));
