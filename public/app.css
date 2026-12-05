@@ -1,0 +1,34 @@
+main { max-width: 1100px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.search { display: flex; gap: 8px; margin-bottom: 16px; }
+.search input, .mine-form input, .mine-form select { flex: 1; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 9px; padding: 9px 12px; font: inherit; min-width: 0; }
+.search input:focus-visible, .mine-form :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tabs { margin: 18px 0 14px; }
+.card.pad, .prose { padding: 16px 18px; }
+.prose h2 { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 16px 0 6px; }
+.prose h2:first-child { margin-top: 0; }
+.prose li { margin: 4px 0; }
+.tier { display: inline-block; min-width: 28px; text-align: center; font-weight: 700; font-size: 12px; border-radius: 5px; padding: 1px 5px; color: #fff; }
+.tier.C { background: #8a877f; } .tier.PC { background: #24a356; } .tier.R { background: #246acc; }
+.tier.SR { background: #6a24cc; } .tier.UR { background: #cc2478; } .tier.L { background: linear-gradient(135deg, #d4a017, #b07a00); }
+.act { font-weight: 650; font-size: 13px; }
+.act.acheter { color: #24a356; } .act.vendre { color: var(--high); } .act.surveiller { color: var(--mid); } .act.garder { color: var(--muted); }
+.cardview { padding: 16px 18px; margin-bottom: 8px; display: grid; gap: 10px; }
+.cardview h2 { font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.kpi .l { font-size: 12px; color: var(--muted); } .kpi .v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.spark { width: 100%; height: 48px; display: block; }
+table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.t th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.t td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.t td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t a { color: var(--text); text-decoration: none; font-weight: 600; } table.t a:hover { text-decoration: underline; }
+.t-wrap { overflow-x: auto; }
+.block { margin-bottom: 24px; }
+.block h2 { display: flex; gap: 8px; align-items: baseline; }
+.block .why { font-size: 13px; color: var(--muted); margin: -6px 0 10px; }
+.mine-form { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr auto; gap: 8px; padding: 12px; }
+@media (max-width: 760px) { .mine-form { grid-template-columns: 1fr 1fr; } .hide-sm { display: none; } }
+.pl.pos { color: #24a356; } .pl.neg { color: var(--high); }
+.mini-btn { background: none; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; }

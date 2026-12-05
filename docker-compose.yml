@@ -1,0 +1,16 @@
+services:
+  wikimaster:
+    build: .
+    container_name: wikimaster-helper
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/app/data
+    # Uniquement en local : exposé sur Internet par Cloudflare Tunnel + Access
+    ports:
+      - "127.0.0.1:3090:3090"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m

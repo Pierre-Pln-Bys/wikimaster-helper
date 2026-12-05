@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WikiMasters · aide à la décision</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="WikiMaster">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>WikiMasters · aide à la décision</h1>
+      <div class="meta" id="updated">Statistiques publiques de Wikipédia FR · rien n'est fait dans le jeu à ta place</div>
+    </div>
+  </header>
+
+  <form id="search" class="search" role="search">
+    <label for="q" class="sr-only">Article Wikipédia</label>
+    <input id="q" type="search" placeholder="Nom d'une carte (article Wikipédia), ex. Noël" autocomplete="off" required maxlength="200">
+    <button class="primary" type="submit">Analyser</button>
+  </form>
+  <div id="card"></div>
+
+  <div class="seg tabs" role="tablist">
+    <button type="button" role="tab" data-tab="opps" aria-selected="true">Opportunités</button>
+    <button type="button" role="tab" data-tab="mine" aria-selected="false">Mon suivi</button>
+    <button type="button" role="tab" data-tab="strat" aria-selected="false">Stratégie</button>
+  </div>
+
+  <section id="tab-opps"></section>
+  <section id="tab-mine" hidden></section>
+  <section id="tab-strat" hidden>
+    <div class="card prose">
+      <h2>Comment le jeu fixe la valeur d'une carte</h2>
+      <ul>
+        <li><b>Rareté = vues de l'article sur un mois</b> : C &lt; 50, PC 50–249, R 250–999, SR 1 000–4 999, UR 5 000–19 999, L ≥ 20 000 (seuils relevés par la presse, non publiés officiellement).</li>
+        <li><b>La rareté change avec le trafic</b> : une carte commune peut devenir légendaire le mois suivant après un pic d'actualité, et l'inverse.</li>
+        <li><b>Attaque = longueur de l'article, défense = qualité</b> (labels « Article de qualité », « Bon article »).</li>
+      </ul>
+      <h2>Les 4 stratégies de l'outil</h2>
+      <ol>
+        <li><b>Montées</b> : articles qui n'étaient pas légendaires le mois dernier mais dont la projection du mois dépasse 20 000 vues. Acheter maintenant, revendre après le recalcul.</li>
+        <li><b>Chutes</b> : légendaires du mois dernier portées par un pic retombé. Si tu en as, vendre <i>avant</i> le recalcul.</li>
+        <li><b>Saisonnier</b> : ce qui était légendaire le mois prochain l'an dernier (fêtes, compétitions, anniversaires) mais reste calme aujourd'hui. Acheter tôt, quand personne n'y pense.</li>
+        <li><b>Pépites de duel</b> : articles très longs et labellisés (forte attaque et défense) mais peu lus, donc communs et bon marché. Les meilleurs rapports puissance/prix pour les duels.</li>
+      </ol>
+      <h2>Limites, à garder en tête</h2>
+      <ul>
+        <li>On ne sait pas si le jeu utilise le <b>mois civil</b> ou les <b>30 derniers jours</b>, ni à quelle fréquence il recalcule. Les deux chiffres sont affichés.</li>
+        <li>Les prix du marché ne sont pas publics : renseigne tes prix d'achat et de vente dans « Mon suivi » pour mesurer ce qui marche.</li>
+        <li>Indique la rareté affichée dans le jeu sur tes cartes : l'outil compare avec son modèle (taux de concordance) pour vérifier les seuils.</li>
+        <li>Respecte les règles du jeu : un seul compte, aucune automatisation. Cet outil ne fait que lire Wikipédia.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+</body>
+</html>
