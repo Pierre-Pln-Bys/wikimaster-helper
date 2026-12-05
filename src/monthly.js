@@ -99,19 +99,26 @@ export async function importMonth(month, log = console) {
     rl.close(); ctrl.abort(); dec.kill(); await pump.catch(() => {});
   }
 
-  // Statistiques + calage des seuils : on prend les vues du n-ième article pour retrouver les effectifs publiés
-  const rows = db.prepare('SELECT views FROM monthly WHERE month = ? ORDER BY views DESC').all(month).map((r) => r.views);
-  const counts = Object.fromEntries(TIERS.map((t) => [t.id, 0]));
-  for (const v of rows) counts[tierOf(v).id]++;
-  const at = (n) => rows[Math.min(rows.length - 1, n - 1)] ?? 0;
-  const P = PUBLISHED;
-  const calibrated = { C: 0, L: at(P.L), UR: at(P.L + P.UR), SR: at(P.L + P.UR + P.SR), R: at(P.L + P.UR + P.SR + P.R), PC: at(P.L + P.UR + P.SR + P.R + P.PC) };
-  const stats = { articles: rows.length, counts, calibrated, seconds: Math.round((Date.now() - running.startedAt) / 1000), importedAt: new Date().toISOString() };
-  db.prepare('INSERT OR REPLACE INTO meta (month, stats) VALUES (?, ?)').run(month, JSON.stringify(stats));
-  // On garde 3 mois
-  for (const { month: old } of months().slice(3)) { db.prepare('DELETE FROM monthly WHERE month = ?').run(old); db.prepare('DELETE FROM meta WHERE month = ?').run(old); }
-  log.info?.(`import ${month} : ${rows.length} articles en ${stats.seconds} s`);
+  const stats = finalize(month, Math.round((Date.now() - running.startedAt) / 1000));
+  log.info?.(`import ${month} : ${stats.articles} articles en ${stats.seconds} s`);
   running = null;
+  return stats;
+}
+
+/**
+ * Statistiques + calage des seuils, calculés en SQL (3,9 millions de lignes : pas question de tout charger
+ * en mémoire). Seuil calé = vues du n-ième article, pour retrouver les effectifs publiés.
+ */
+export function finalize(month, seconds = null) {
+  const counts = Object.fromEntries(TIERS.map((t) => [t.id, 0]));
+  const bounds = TIERS.map((t, i) => [t.id, t.min, TIERS[i + 1]?.min ?? Number.MAX_SAFE_INTEGER]);
+  for (const [id, lo, hi] of bounds) counts[id] = db.prepare('SELECT count(*) AS n FROM monthly WHERE month = ? AND views >= ? AND views < ?').get(month, lo, hi).n;
+  const articles = Object.values(counts).reduce((x, y) => x + y, 0);
+  const nth = (n) => db.prepare('SELECT views FROM monthly WHERE month = ? ORDER BY views DESC LIMIT 1 OFFSET ?').get(month, Math.max(0, n - 1))?.views ?? 0;
+  const P = PUBLISHED;
+  const calibrated = { C: 0, L: nth(P.L), UR: nth(P.L + P.UR), SR: nth(P.L + P.UR + P.SR), R: nth(P.L + P.UR + P.SR + P.R), PC: nth(P.L + P.UR + P.SR + P.R + P.PC) };
+  const stats = { articles, counts, calibrated, seconds, importedAt: new Date().toISOString() };
+  db.prepare('INSERT OR REPLACE INTO meta (month, stats) VALUES (?, ?)').run(month, JSON.stringify(stats));
   return stats;
 }
 
@@ -139,5 +146,11 @@ export async function ensureMonths(log = console) {
   if (now.getUTCDate() < 2) return;
   const want = [1, 2].map((k) => { const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, 1)); return d.toISOString().slice(0, 7); });
   const have = new Set(months().map((m) => m.month));
-  for (const m of want) if (!have.has(m)) await importMonth(m, log);
+  for (const m of want) {
+    if (have.has(m)) continue;
+    // Données déjà là mais statistiques manquantes (import interrompu à la fin) : on finalise sans retélécharger
+    const rows = db.prepare('SELECT count(*) AS n FROM monthly WHERE month = ?').get(m).n;
+    if (rows > 1_000_000) { finalize(m); log.info?.(`mois ${m} finalisé (${rows} lignes déjà importées)`); continue; }
+    await importMonth(m, log);
+  }
 }
